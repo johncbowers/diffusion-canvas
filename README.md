@@ -60,4 +60,4 @@ Without WebGPU, you can still draw and edit curves, but the colors are not rende
 | `js/sample.js` | The example drawing |
 
 ## License
-Not chosen yet.
+MIT. See [LICENSE](LICENSE).
