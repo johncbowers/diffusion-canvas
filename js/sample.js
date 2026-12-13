@@ -34,12 +34,13 @@ export function exampleDoc() {
 
   const sun = makeCurve(ellipse(850, 300, 70, 70),
     side({ c0: '#ffcf8a', c1: '#ffcf8a', weight: 0.7 }),
-    side({ kind: 'gradient', gradType: 'radial', c0: '#fffbe6', c1: '#ffc94d', g0: [850, 300], g1: [920, 300] }), 'Sun');
+    side({ kind: 'gradient', gradType: 'radial', c0: '#fffbe6', c1: '#ffc94d', g0: [850, 300], g1: [900, 250] }), 'Sun');
   sun.closed = true;
 
+  // Both sides white and partly transparent: the cloud glows softly into the sky.
   const cloud = makeCurve(ellipse(320, 200, 130, 44),
-    side({ c0: '#d7e5f8', c1: '#d7e5f8', alpha: 0.55, weight: 0.6 }),
-    side({ c0: '#ffffff', c1: '#ffffff', alpha: 0.3 }), 'Cloud');
+    side({ c0: '#ffffff', c1: '#ffffff', alpha: 0.5, weight: 0.45 }),
+    side({ c0: '#ffffff', c1: '#ffffff', alpha: 0.35, weight: 0.8 }), 'Cloud');
   cloud.closed = true;
 
   const horizon = makeCurve(smooth([[0, 520], [260, 452], [560, 528], [860, 456], [1200, 505]]),
@@ -47,7 +48,7 @@ export function exampleDoc() {
 
   const field = makeCurve(smooth([[0, 662], [380, 612], [760, 690], [1200, 628]]),
     side({ c0: '#5c8f3a', c1: '#4a7a2e' }),
-    side({ kind: 'texture', texture: 'preset:stripes', tint: '#8cc152', g0: [0, 620], g1: [260, 880] }), 'Field');
+    side({ kind: 'texture', texture: 'preset:stripes', tint: '#8cc152', t0: [0, 620], t1: [260, 880] }), 'Field');
 
   const ground = makeCurve(smooth([[0, 796], [1200, 796]]),
     side({ c0: '#3e6b2a', c1: '#355f24' }), side({ c0: '#3e6b2a', c1: '#3e6b2a' }), 'Ground');

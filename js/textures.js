@@ -146,11 +146,24 @@ function loadImage(src) {
 
 export class TextureLibrary {
   constructor() {
-    this.entries = PRESETS.map(([id, name]) => {
-      const canvas = GENERATORS[id]();
-      return { id: 'preset:' + id, name, kind: 'preset', canvas, thumb: thumbOf(canvas) };
-    });
+    // Presets are generated lazily (on first use) so startup stays fast.
+    this.entries = PRESETS.map(([id, name]) => ({
+      id: 'preset:' + id, name, kind: 'preset', _canvas: null, _thumb: null,
+      get canvas() { return this._canvas || (this._canvas = GENERATORS[id]()); },
+      get thumb() { return this._thumb || (this._thumb = thumbOf(this.canvas)); },
+    }));
     this.version = 1;
+  }
+
+  // Generate the remaining presets in idle time.
+  warmUp() {
+    const todo = this.entries.filter((e) => e.kind === 'preset' && !e._thumb);
+    const step = (deadline) => {
+      while (todo.length && (!deadline || deadline.timeRemaining() > 8)) void todo.shift().thumb;
+      if (todo.length) idle(step);
+    };
+    const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(() => fn(null), 60));
+    idle(step);
   }
 
   get full() { return this.entries.length >= MAX_LAYERS; }

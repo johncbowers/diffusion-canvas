@@ -17,7 +17,15 @@ export const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
 export function makeSide(c0 = '#888888', c1 = c0) {
-  return { kind: 'color', c0, c1, gradType: 'linear', g0: null, g1: null, texture: 'preset:wood', tint: '#ffffff', weight: 1, alpha: 0 };
+  // g0/g1: gradient handles; t0/t1: texture frame corners (kept separately so switching kinds loses nothing)
+  return { kind: 'color', c0, c1, gradType: 'linear', g0: null, g1: null, t0: null, t1: null, texture: 'preset:wood', tint: '#ffffff', weight: 1, alpha: 0 };
+}
+
+// Which handle pair a side shows on the canvas, if any.
+export function handleKeys(side) {
+  if (side.kind === 'gradient') return ['g0', 'g1'];
+  if (side.kind === 'texture') return ['t0', 't1'];
+  return null;
 }
 
 export function makeAnchor(x, y, hi = null, ho = null) {
@@ -40,10 +48,15 @@ export function normalizeDoc(d) {
   doc.curves = (d.curves || []).map((c) => ({
     id: c.id || uid(), name: c.name || 'Curve', closed: !!c.closed, visible: c.visible !== false,
     anchors: (c.anchors || []).map((a) => ({ p: [...a.p], hi: [...(a.hi || a.p)], ho: [...(a.ho || a.p)] })),
-    left: { ...makeSide(), ...(c.left || {}) },
-    right: { ...makeSide(), ...(c.right || {}) },
+    left: migrateSide({ ...makeSide(), ...(c.left || {}) }),
+    right: migrateSide({ ...makeSide(), ...(c.right || {}) }),
   }));
   return doc;
+}
+
+function migrateSide(s) {
+  if (s.kind === 'texture' && !s.t0 && s.g0) { s.t0 = s.g0; s.t1 = s.g1; s.g0 = s.g1 = null; }
+  return s;
 }
 
 export function cubics(curve) {
@@ -95,17 +108,29 @@ export function curveBounds(curve) {
   return [x0, y0, x1, y1];
 }
 
-// Sensible default handle positions when a side switches to a gradient or a texture.
-export function defaultHandles(curve, side, doc) {
-  const [x0, y0, x1, y1] = curveBounds(curve);
-  const w = Math.max(40, x1 - x0), h = Math.max(40, y1 - y0);
+// Default handle positions when a side first becomes a gradient or a texture.
+// They are placed away from the curve's anchors so both stay easy to grab.
+export function defaultHandles(curve, kind, gradType, doc) {
+  const A = curve.anchors.map((a) => a.p);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of A) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+  if (!isFinite(x0)) { x0 = y0 = 0; x1 = doc.width; y1 = doc.height; }
+  const w = Math.max(60, x1 - x0), h = Math.max(60, y1 - y0);
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  if (side.kind === 'gradient') {
-    if (side.gradType === 'linear') return [[x0, cy], [x0 + w, cy]];
-    return [[cx, cy], [cx + Math.max(w, h) / 2, cy]];
+  if (kind === 'gradient') {
+    if (gradType === 'linear') return [[cx - w * 0.35, cy + h * 0.12], [cx + w * 0.35, cy + h * 0.12]];
+    const r = Math.max(w, h) / 2 * 0.75;
+    return [[cx, cy], [cx + r * Math.SQRT1_2, cy - r * Math.SQRT1_2]];
   }
-  const s = Math.min(doc.width, doc.height) / 3;
+  const s = Math.round(Math.min(doc.width, doc.height) / 3);
   return [[cx - s / 2, cy - s / 2], [cx + s / 2, cy + s / 2]];
+}
+
+// Give a side its handles for its current kind if it has none yet.
+export function ensureHandles(curve, side, doc) {
+  const k = handleKeys(side);
+  if (!k || (side[k[0]] && side[k[1]])) return;
+  [side[k[0]], side[k[1]]] = defaultHandles(curve, side.kind, side.gradType, doc);
 }
 
 export function hexToRgb(hex) {
@@ -134,7 +159,7 @@ function packSide(f, u, o, s, layerOf) {
   const c0 = hexToRgb(kind === 2 ? s.tint : s.c0), c1 = hexToRgb(s.c1 ?? s.c0);
   f[o] = c0[0]; f[o + 1] = c0[1]; f[o + 2] = c0[2]; f[o + 3] = 1;
   f[o + 4] = c1[0]; f[o + 5] = c1[1]; f[o + 6] = c1[2]; f[o + 7] = 1;
-  const g0 = s.g0 || [0, 0], g1 = s.g1 || [100, 100];
+  const g0 = (kind === 2 ? s.t0 : s.g0) || [0, 0], g1 = (kind === 2 ? s.t1 : s.g1) || [100, 100];
   f[o + 8] = g0[0]; f[o + 9] = g0[1]; f[o + 10] = g1[0]; f[o + 11] = g1[1];
   u[o + 12] = kind;
   u[o + 13] = kind === 1 ? (GRAD[s.gradType] ?? 0) : kind === 2 ? (layerOf(s.texture) ?? 0) : 0;
@@ -142,14 +167,23 @@ function packSide(f, u, o, s, layerOf) {
   f[o + 15] = Math.min(1, Math.max(0, s.alpha ?? 0));
 }
 
-// Uniform grid with about 4 cells per segment (2√N × 2√N, as in the 2011 paper), shaped to the artboard.
-export function buildGrid(sf, n, W, H) {
+// Uniform grid with about 4 cells per segment (2√N × 2√N, as in the 2011 paper), covering the
+// artboard and every curve, so curves that extend past the artboard keep their influence.
+export function buildGrid(sf, n, artW, artH) {
+  let X0 = 0, Y0 = 0, X1 = artW, Y1 = artH;
+  for (let s = 0; s < n; s++) {
+    const o = s * 8;
+    X0 = Math.min(X0, sf[o], sf[o + 2]); X1 = Math.max(X1, sf[o], sf[o + 2]);
+    Y0 = Math.min(Y0, sf[o + 1], sf[o + 3]); Y1 = Math.max(Y1, sf[o + 1], sf[o + 3]);
+  }
+  X0 -= 1; Y0 -= 1; X1 += 1; Y1 += 1;
+  const W = X1 - X0, H = Y1 - Y0;
   const cells = Math.max(1, Math.min(1 << 20, 4 * n));
   const gw = Math.min(2048, Math.max(1, Math.round(Math.sqrt((cells * W) / H))));
   const gh = Math.min(2048, Math.max(1, Math.round(cells / gw)));
   const cw = W / gw, ch = H / gh;
-  const cx = (v) => Math.min(gw - 1, Math.max(0, Math.floor(v / cw)));
-  const cy = (v) => Math.min(gh - 1, Math.max(0, Math.floor(v / ch)));
+  const cx = (v) => Math.min(gw - 1, Math.max(0, Math.floor((v - X0) / cw)));
+  const cy = (v) => Math.min(gh - 1, Math.max(0, Math.floor((v - Y0) / ch)));
   const counts = new Uint32Array(gw * gh);
   const range = (s) => {
     const o = s * 8;
@@ -168,7 +202,7 @@ export function buildGrid(sf, n, W, H) {
     const [x0, x1, y0, y1] = range(s);
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) items[fill[y * gw + x]++] = s;
   }
-  return { gw, gh, start, items };
+  return { gw, gh, start, items, rect: [X0, Y0, X1, Y1] };
 }
 
 // Pack the document for the GPU.

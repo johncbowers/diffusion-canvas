@@ -21,10 +21,14 @@
   <div class="nogpu hidden" id="noGpu" role="alert">
     <div class="nogpu-title">The renderer can’t start</div>
     <div id="noGpuMsg"></div>
-    <div class="muted">Diffusion Canvas needs WebGPU: a recent Chrome or Edge, Safari 26 or newer, or Firefox 141 or newer on Windows or Apple Silicon. You can still draw and edit curves; the colors appear once WebGPU is available.</div>
+    <div class="muted" id="noGpuHelp">Diffusion Canvas needs WebGPU: a recent Chrome or Edge, Safari 26 or newer, or Firefox 141 or newer on Windows or Apple Silicon. You can still draw and edit curves; the colors appear once WebGPU is available.</div>
+    <div><button class="btn hidden" id="btnReload" type="button">Reload page</button></div>
   </div>
 </main>
-<aside class="inspector" id="inspector" aria-label="Inspector"></aside>
+<aside class="inspector" id="inspector" aria-label="Inspector">
+  <div class="props" id="props"></div>
+  <div class="layers" id="layers"></div>
+</aside>
 <footer class="statusbar">
   <span id="stHint" class="st-hint"></span>
   <span class="spacer"></span>

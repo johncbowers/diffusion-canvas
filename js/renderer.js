@@ -3,7 +3,8 @@ import { TRACE_WGSL, BLIT_WGSL } from './shaders.js';
 
 export const MAX_LAYERS = 16;
 export const TEX_SIZE = 512;
-const UNIFORM_BYTES = 96;
+const UNIFORM_BYTES = 112;
+const INTERACT_MS = 160;
 
 export class Renderer {
   constructor(canvas) {
@@ -26,6 +27,9 @@ export class Renderer {
     this.exporting = false;
     this.onStats = null;
     this.onError = null;
+    this.stride = 1;
+    this.lastInteract = -1e9;
+    this.exportAbort = false;
     this.buffers = {};
     this.tick = this.tick.bind(this);
   }
@@ -112,14 +116,12 @@ export class Renderer {
   }
 
   rebind() {
-    const B = this.buffers;
     this.traceBG = this.makeTraceBG(this.uniform, this.accum);
     this.blitBG = this.device.createBindGroup({
       layout: this.blitPipe.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: { buffer: this.uniform } }, { binding: 1, resource: { buffer: this.accum } }],
     });
     this.bindDirty = false;
-    void B;
   }
 
   makeTraceBG(uniform, accum) {
@@ -141,17 +143,18 @@ export class Renderer {
 
   setScene(scene) { this.scene = scene; this.sceneDirty = true; }
   setView(view) { this.view = { ...view }; this.reset = true; }
+  // Call while the user is dragging or scrubbing: renders a smooth low-resolution preview.
+  interacting() { this.lastInteract = performance.now(); }
+  cancelExport() { this.exportAbort = true; }
   setDocParams({ art, bg, falloff }) {
     this.art = art; this.bg = bg; this.falloff = falloff; this.reset = true;
   }
   setMaxSamples(n) { if (n < this.samples) this.reset = true; this.maxSamples = n; }
   setDprCap(c) { this.dprCap = c; this.resize(); }
 
-  setTextures(entries) {
-    if (!this.ready) return;
-    entries.slice(0, MAX_LAYERS).forEach((e, i) => {
-      this.device.queue.copyExternalImageToTexture({ source: e.canvas }, { texture: this.tex, origin: [0, 0, i] }, [TEX_SIZE, TEX_SIZE]);
-    });
+  uploadLayer(layer, canvas) {
+    if (!this.ready || layer >= MAX_LAYERS) return;
+    this.device.queue.copyExternalImageToTexture({ source: canvas }, { texture: this.tex, origin: [0, 0, layer] }, [TEX_SIZE, TEX_SIZE]);
     this.reset = true;
   }
 
@@ -164,7 +167,7 @@ export class Renderer {
     q.writeBuffer(this.ensure('cellItems', s.grid.items.byteLength), 0, s.grid.items);
   }
 
-  packUniform({ scale, tx, ty, dpr, width, height, rays, base }) {
+  packUniform({ scale, tx, ty, dpr, width, height, rays, base, stride = 1 }) {
     const ab = new ArrayBuffer(UNIFORM_BYTES);
     const f = new Float32Array(ab);
     const u = new Uint32Array(ab);
@@ -172,9 +175,10 @@ export class Renderer {
     f[0] = scale; f[1] = tx; f[2] = ty; f[3] = dpr;
     f[4] = this.art[0]; f[5] = this.art[1]; f[6] = this.falloff; u[7] = s ? s.maxHits : 1;
     u[8] = width; u[9] = height; u[10] = s ? s.grid.gw : 1; u[11] = s ? s.grid.gh : 1;
-    u[12] = rays; u[13] = base; u[14] = s ? s.segCount : 0; u[15] = 0;
+    u[12] = rays; u[13] = base; u[14] = s ? s.segCount : 0; u[15] = stride;
     f.set([...this.bg, 1], 16);
     f.set([...this.paste, 1], 20);
+    f.set(s ? s.grid.rect : [0, 0, this.art[0], this.art[1]], 24);
     return ab;
   }
 
@@ -195,6 +199,9 @@ export class Renderer {
     if (this.sceneDirty && this.scene) { this.upload(); this.sceneDirty = false; this.reset = true; }
     if (this.bindDirty) this.rebind();
 
+    const stride = performance.now() - this.lastInteract < INTERACT_MS ? (this.dpr >= 1.5 ? 3 : 2) : 1;
+    if (stride !== this.stride) { this.stride = stride; this.reset = true; }
+
     let clear = false;
     if (this.reset) { clear = true; this.samples = 0; this.reset = false; }
     const segs = this.scene ? this.scene.segCount : 0;
@@ -205,7 +212,7 @@ export class Renderer {
     const v = this.view;
     this.device.queue.writeBuffer(this.uniform, 0, this.packUniform({
       scale: v.scale, tx: v.tx, ty: v.ty, dpr: this.dpr,
-      width: this.canvas.width, height: this.canvas.height, rays, base: this.samples,
+      width: this.canvas.width, height: this.canvas.height, rays, base: this.samples, stride,
     }));
     const enc = this.device.createCommandEncoder();
     if (clear) enc.clearBuffer(this.accum);
@@ -213,7 +220,7 @@ export class Renderer {
       const pass = enc.beginComputePass();
       pass.setPipeline(this.tracePipe);
       pass.setBindGroup(0, this.traceBG);
-      pass.dispatchWorkgroups(Math.ceil(this.canvas.width / 8), Math.ceil(this.canvas.height / 8));
+      pass.dispatchWorkgroups(Math.ceil(this.canvas.width / stride / 8), Math.ceil(this.canvas.height / stride / 8));
       pass.end();
     }
     const rp = enc.beginRenderPass({
@@ -234,9 +241,9 @@ export class Renderer {
       if (trace) {
         if (dt < 9 && rays === this.raysPerFrame) this.raysPerFrame = Math.min(64, this.raysPerFrame * 2);
         else if (dt > 24) this.raysPerFrame = Math.max(1, this.raysPerFrame >> 1);
-        this.raysPerSec = (this.visibleArtPixels() * rays) / (dt / 1000);
+        this.raysPerSec = (this.visibleArtPixels() / (stride * stride) * rays) / (dt / 1000);
       }
-      this.onStats?.({ samples: this.samples, max: this.maxSamples, raysPerSec: this.raysPerSec || 0, done: this.samples >= this.maxSamples || segs === 0 });
+      this.onStats?.({ samples: this.samples, max: this.maxSamples, raysPerSec: this.raysPerSec || 0, preview: stride > 1, done: stride === 1 && (this.samples >= this.maxSamples || segs === 0) });
     });
   }
 
@@ -245,6 +252,7 @@ export class Renderer {
     const width = Math.round(this.art[0] * scale), height = Math.round(this.art[1] * scale);
     if (width * height * 16 > this.maxBuffer) throw new Error('That export size is too large for this GPU. Try a smaller scale.');
     this.exporting = true;
+    this.exportAbort = false;
     while (this.busy) await new Promise((r) => setTimeout(r, 5));
     const dev = this.device;
     const accum = dev.createBuffer({ size: width * height * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
@@ -259,6 +267,7 @@ export class Renderer {
       enc.clearBuffer(accum);
       dev.queue.submit([enc.finish()]);
       for (let base = 0; segs > 0 && base < samples; base += per) {
+        if (this.exportAbort) throw new Error('cancelled');
         const rays = Math.min(per, samples - base);
         dev.queue.writeBuffer(uni, 0, this.packUniform({ scale, tx: 0, ty: 0, dpr: 1, width, height, rays, base }));
         enc = dev.createCommandEncoder();
@@ -270,6 +279,8 @@ export class Renderer {
         dev.queue.submit([enc.finish()]);
         if ((base / per) % 4 === 3) { await dev.queue.onSubmittedWorkDone(); onProgress?.(Math.min(1, (base + rays) / samples)); }
       }
+      await dev.queue.onSubmittedWorkDone();
+      if (this.exportAbort) throw new Error('cancelled');
       enc = dev.createCommandEncoder();
       enc.copyBufferToBuffer(accum, 0, staging, 0, width * height * 16);
       dev.queue.submit([enc.finish()]);
@@ -294,6 +305,7 @@ export class Renderer {
     } finally {
       accum.destroy(); uni.destroy(); staging.destroy();
       this.exporting = false;
+      this.reset = true;
     }
   }
 }

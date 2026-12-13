@@ -44,6 +44,9 @@ const P = {
   fit: '<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>',
   closedPath: '<circle cx="12" cy="12" r="7"/>',
   openPath: '<path d="M4 17c3-9 13-9 16 0"/>',
+  dropper: '<path d="M14.5 4.5l5 5M17 2.5a2.1 2.1 0 0 1 3 3l-2 2-3-3z"/><path d="M15 6L5.5 15.5 4 20l4.5-1.5L18 9"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  reload: '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 4v4.5h-4.5"/>',
 };
 
 export function icon(name, size = 18) {

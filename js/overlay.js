@@ -1,6 +1,6 @@
 // SVG overlay: artboard frame, curve outlines, anchors and handles, side markers,
 // gradient and texture handles, pen preview. Also hit testing for the tools.
-import { sideColor, dist } from './doc.js';
+import { sideColor, dist, handleKeys } from './doc.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const f1 = (v) => v.toFixed(1);
@@ -46,15 +46,18 @@ export function drawOverlay(app, svg) {
     s += `<path class="curve${isSel ? ' selected' : ''}${isHover ? ' hover' : ''}" d="${d}"/>`;
   }
 
-  if (sel) {
+  if (sel && sel.visible !== false) {
     // gradient / texture handles for the side being edited
     const side = sel[app.editSide];
-    if (side.kind !== 'color' && side.g0 && side.g1) {
-      const g0 = S(side.g0), g1 = S(side.g1);
+    const hk = handleKeys(side);
+    if (hk && side[hk[0]] && side[hk[1]]) {
+      const g0 = S(side[hk[0]]), g1 = S(side[hk[1]]);
       if (side.kind === 'texture') {
+        const c = [(g0[0] + g1[0]) / 2, (g0[1] + g1[1]) / 2];
         s += `<rect class="tex-frame" x="${f1(Math.min(g0[0], g1[0]))}" y="${f1(Math.min(g0[1], g1[1]))}" width="${f1(Math.abs(g1[0] - g0[0]))}" height="${f1(Math.abs(g1[1] - g0[1]))}"/>`;
         s += `<rect class="ghandle" x="${f1(g0[0] - 6)}" y="${f1(g0[1] - 6)}" width="12" height="12" rx="2" style="fill:${esc(side.tint)}"/>`;
         s += `<rect class="ghandle" x="${f1(g1[0] - 6)}" y="${f1(g1[1] - 6)}" width="12" height="12" rx="2" style="fill:${esc(side.tint)}"/>`;
+        s += `<g class="move-handle"><circle cx="${f1(c[0])}" cy="${f1(c[1])}" r="9"/><path d="M${f1(c[0] - 5)} ${f1(c[1])}h10M${f1(c[0])} ${f1(c[1] - 5)}v10"/></g>`;
       } else {
         if (side.gradType === 'radial') {
           const r = Math.hypot(g1[0] - g0[0], g1[1] - g0[1]);
@@ -114,32 +117,38 @@ function distToSegment(p, a, b) {
   return Math.hypot(p[0] - (a[0] + ex * t), p[1] - (a[1] + ey * t));
 }
 
-// What is under screen point sp? Priority: gradient handles, side markers, anchor handles,
-// anchors (of the selected curve), then curves from top to bottom.
+// What is under screen point sp? Among the selected curve's targets (gradient or texture
+// handles, side markers, anchor handles, anchors) the nearest one wins; otherwise the
+// topmost curve within reach.
 export function hitTest(app, sp, { curvesOnly = false } = {}) {
   const S = (p) => toScreen(app.view, p);
-  const near = (p, r) => Math.hypot(p[0] - sp[0], p[1] - sp[1]) <= r;
   const sel = app.selectedCurve();
-  if (sel && !curvesOnly) {
+  if (sel && !curvesOnly && sel.visible !== false) {
+    const cands = [];
+    const add = (p, r, hit) => { const d = Math.hypot(p[0] - sp[0], p[1] - sp[1]); if (d <= r) cands.push({ d, hit }); };
     const side = sel[app.editSide];
-    if (side.kind !== 'color' && side.g0 && side.g1) {
-      if (near(S(side.g1), 9)) return { type: 'g', which: 'g1', curveId: sel.id };
-      if (near(S(side.g0), 9)) return { type: 'g', which: 'g0', curveId: sel.id };
-    }
-    const m = sideMarkers(app, sel);
-    if (m && !app.pen) for (const k of ['left', 'right']) if (near(m[k], 10)) return { type: 'side', side: k, curveId: sel.id };
-    const showHandles = app.tool === 'direct' || app.tool === 'pen';
-    if (showHandles) {
-      for (let i = sel.anchors.length - 1; i >= 0; i--) {
-        const a = sel.anchors[i];
-        for (const hk of ['ho', 'hi']) {
-          if (dist(a[hk], a.p) < 0.01) continue;
-          if (near(S(a[hk]), 7)) return { type: 'handle', which: hk, index: i, curveId: sel.id };
-        }
+    const hk = handleKeys(side);
+    if (hk && side[hk[0]] && side[hk[1]]) {
+      add(S(side[hk[0]]), 9, { type: 'g', which: hk[0], curveId: sel.id });
+      add(S(side[hk[1]]), 9, { type: 'g', which: hk[1], curveId: sel.id });
+      if (side.kind === 'texture') {
+        const c = [(side.t0[0] + side.t1[0]) / 2, (side.t0[1] + side.t1[1]) / 2];
+        add(S(c), 10, { type: 'g', which: 'tc', curveId: sel.id });
       }
     }
-    for (let i = sel.anchors.length - 1; i >= 0; i--) {
-      if (near(S(sel.anchors[i].p), 7)) return { type: 'anchor', index: i, curveId: sel.id };
+    const m = sideMarkers(app, sel);
+    if (m && !app.pen) for (const k of ['left', 'right']) add(m[k], 10, { type: 'side', side: k, curveId: sel.id });
+    const showHandles = app.tool === 'direct' || app.tool === 'pen';
+    sel.anchors.forEach((a, i) => {
+      if (showHandles) for (const k of ['ho', 'hi']) {
+        if (dist(a[k], a.p) >= 0.01) add(S(a[k]), 7, { type: 'handle', which: k, index: i, curveId: sel.id });
+      }
+      add(S(a.p), 7, { type: 'anchor', index: i, curveId: sel.id });
+    });
+    if (cands.length) {
+      // anchors win exact ties so a point can always be grabbed
+      cands.sort((x, y) => x.d - y.d || (y.hit.type === 'anchor') - (x.hit.type === 'anchor'));
+      return cands[0].hit;
     }
   }
   let best = null;

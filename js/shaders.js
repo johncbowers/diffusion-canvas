@@ -7,9 +7,10 @@ struct U {
   scale: f32, tx: f32, ty: f32, dpr: f32,
   artW: f32, artH: f32, falloff: f32, maxHits: u32,
   width: u32, height: u32, gridW: u32, gridH: u32,
-  raysThisPass: u32, sampleBase: u32, segCount: u32, pad0: u32,
+  raysThisPass: u32, sampleBase: u32, segCount: u32, stride: u32,
   bg: vec4f,
   paste: vec4f,
+  grid: vec4f,   // grid bounds in document space: x0, y0, x1, y1 (covers the artboard and all curves)
 };
 `;
 
@@ -44,9 +45,9 @@ struct Hit { seg: u32, s: f32, t: f32 };
 fn firstHit(o: vec2f, dIn: vec2f, skip: u32) -> Hit {
   let gw = i32(u.gridW);
   let gh = i32(u.gridH);
-  let cs = vec2f(u.artW / f32(u.gridW), u.artH / f32(u.gridH));
+  let cs = (u.grid.zw - u.grid.xy) / vec2f(f32(u.gridW), f32(u.gridH));
   let d = vec2f(select(dIn.x, 1e-9, abs(dIn.x) < 1e-9), select(dIn.y, 1e-9, abs(dIn.y) < 1e-9));
-  let og = o / cs;
+  let og = (o - u.grid.xy) / cs;
   let dg = d / cs;
   var cell = clamp(vec2i(floor(og)), vec2i(0), vec2i(gw - 1, gh - 1));
   let stp = vec2i(select(-1, 1, dg.x > 0.0), select(-1, 1, dg.y > 0.0));
@@ -90,7 +91,7 @@ fn radiance(sd: Side, o: vec2f, tc: f32) -> vec3f {
     var t: f32;
     if (sd.sub == 0u) { t = dot(r, d) / max(dot(d, d), 1e-6); }
     else if (sd.sub == 1u) { t = length(r) / max(length(d), 1e-6); }
-    else { t = fract(atan2(cross2(d, r), dot(d, r)) / 6.28318530718 + 1.0); }
+    else { t = 1.0 - abs(1.0 - 2.0 * fract(atan2(cross2(d, r), dot(d, r)) / 6.28318530718 + 1.0)); }  // mirrored: no seam
     return mix(sd.c0.rgb, sd.c1.rgb, clamp(t, 0.0, 1.0));
   }
   if (sd.kind == 2u) {
@@ -131,10 +132,14 @@ fn shade(o: vec2f, d: vec2f) -> vec4f {
 
 @compute @workgroup_size(8, 8)
 fn trace(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x >= u.width || gid.y >= u.height || u.segCount == 0u) { return; }
-  let pix = gid.y * u.width + gid.x;
+  // stride > 1: low-resolution preview while editing (one sample site per stride×stride block)
+  let st = max(u.stride, 1u);
+  let px = gid.xy * st;
+  if (px.x >= u.width || px.y >= u.height || u.segCount == 0u) { return; }
+  let pix = px.y * u.width + px.x;
   let t = vec2f(u.tx, u.ty);
-  let center = ((vec2f(gid.xy) + 0.5) / u.dpr - t) / u.scale;
+  let fst = f32(st);
+  let center = ((vec2f(px) + 0.5 * fst) / u.dpr - t) / u.scale;
   if (center.x < 0.0 || center.y < 0.0 || center.x > u.artW || center.y > u.artH) { return; }
   // Fixed per-pixel rotations of low-discrepancy sequences: progressive and temporally stable.
   let r = vec3f(u01(pix * 3u + 11u), u01(pix * 3u + 12u), u01(pix * 3u + 13u));
@@ -142,7 +147,7 @@ fn trace(@builtin(global_invocation_id) gid: vec3u) {
   for (var i = 0u; i < u.raysThisPass; i++) {
     let k = f32(u.sampleBase + i);
     let jit = fract(r.yz + k * vec2f(0.7548776662, 0.5698402910));
-    let o = ((vec2f(gid.xy) + jit) / u.dpr - t) / u.scale;
+    let o = ((vec2f(px) + jit * fst) / u.dpr - t) / u.scale;
     let th = 6.28318530718 * fract(r.x + k * 0.6180339887);
     acc += shade(o, vec2f(cos(th), sin(th)));
   }
@@ -162,7 +167,9 @@ export const BLIT_WGSL = COMMON + /* wgsl */`
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let doc = (pos.xy / u.dpr - vec2f(u.tx, u.ty)) / u.scale;
   if (doc.x < 0.0 || doc.y < 0.0 || doc.x > u.artW || doc.y > u.artH) { return u.paste; }
-  let a = accum[u32(pos.y) * u.width + u32(pos.x)];
+  let st = max(u.stride, 1u);
+  let q = (vec2u(pos.xy) / st) * st;
+  let a = accum[q.y * u.width + q.x];
   if (a.w > 0.0) { return vec4f(clamp(a.rgb / a.w, vec3f(0.0), vec3f(1.0)), 1.0); }
   return u.bg;
 }
