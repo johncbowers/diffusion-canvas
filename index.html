@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diffusion Canvas</title>
+<meta name="description" content="Draw with diffusion curves in your browser: vector curves whose colors, gradients and textures blend smoothly. GPU ray tracing, nothing uploaded.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233b6cff'/%3E%3Cstop offset='.55' stop-color='%23c86bfa'/%3E%3Cstop offset='1' stop-color='%23ffb35c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M6 21c5-10 15-10 20 0' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+<nav class="toolbar" id="toolbar" aria-label="Tools"></nav>
+<main class="stage" id="stage" data-tool="select">
+  <canvas id="gpu"></canvas>
+  <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="empty-hint hidden" id="emptyHint">
+    <div class="empty-title">Start drawing</div>
+    <div>Press <kbd>P</kbd> for the Pen tool, then click on the canvas to place points.<br>Drag while clicking to make smooth curves.</div>
+  </div>
+  <div class="nogpu hidden" id="noGpu" role="alert">
+    <div class="nogpu-title">The renderer can’t start</div>
+    <div id="noGpuMsg"></div>
+    <div class="muted">Diffusion Canvas needs WebGPU: a recent Chrome or Edge, Safari 26 or newer, or Firefox 141 or newer on Windows or Apple Silicon. You can still draw and edit curves; the colors appear once WebGPU is available.</div>
+  </div>
+</main>
+<aside class="inspector" id="inspector" aria-label="Inspector"></aside>
+<footer class="statusbar">
+  <span id="stHint" class="st-hint"></span>
+  <span class="spacer"></span>
+  <span id="stCursor" class="st-mono"></span>
+  <span id="stSamples" class="st-samples"></span>
+  <span id="stSpeed" class="st-mono"></span>
+</footer>
+<div id="popover" class="popover hidden" role="dialog" aria-label="Color"></div>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<input type="file" id="fileOpen" accept=".json,application/json" hidden>
+<input type="file" id="fileImage" accept="image/*" hidden>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
